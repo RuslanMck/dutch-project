@@ -2445,7 +2445,12 @@ input { transition: border-color .25s, background-color .25s; }
   background: var(--garden-wrong);
   transform-origin: left center;
 }
-.letter--fix { color: var(--garden-forest); }
+.letter--fix {
+  color: #16a34a; /* bright green: the dark forest green looked black next to the other letters */
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 4px;
+}
 .diff-enter .letter--bad::after { animation: motion-strike .35s var(--motion-out) var(--delay, 0ms) both; }
 .diff-enter .letter--fix { animation: motion-drop .45s var(--motion-spring) var(--delay, 0ms) both; }
 
