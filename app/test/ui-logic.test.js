@@ -477,10 +477,17 @@ test('deck set titles and the next-set button', () => {
 });
 
 test('a deck is practised in sets: practiceDeck plans them, the end offers the next set, «Ще раз» keeps it', () => {
-  assert.match(appSource, /planDeckSets\(deckWords\.filter/);
-  assert.match(appSource, /startDeckSet\(\{ name: deck\.name, sets, index: 0 \}/);
+  assert.match(appSource, /planDeckSets\(remaining\)/);
+  assert.match(appSource, /startDeckSet\(\{ name: deck\.name, deckId: deck\.id, sets, index: 0, before \}/);
   assert.match(appSource, /\$\('practice-drill-next-button'\)\.addEventListener\('click', startNextDeckSet\)/);
   assert.match(appSource, /function restartCustomDrill\(\) \{[^}]*deckSets \} = ui\.custom;\s*startCustomDrill\(\{[^}]*deckSets \}\)/);
+});
+
+test('a deck remembers the finished sets on the device, so closing the app does not restart it at set 1', () => {
+  assert.match(appSource, /function saveDeckSetDone\(deckSets\)/);
+  assert.match(appSource, /drill\.status = 'done';\s*saveDeckSetDone\(drill\.deckSets\);/);
+  assert.match(appSource, /const saved = readDeckDone\(deck\.id\);/);
+  assert.match(appSource, /deckDone:\$\{deckId\}/);
 });
 
 test('buildCustomDrillEnd: first-check count per direction out of all words, and the schedule note', () => {

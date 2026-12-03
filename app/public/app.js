@@ -3240,7 +3240,10 @@ function findNextDeckSet(drill) {
 
 // Starts one set of a deck: its words, titled with the set's number.
 function startDeckSet(deckSets, { returnTo, source }) {
-  const title = formatDeckSetTitle({ name: deckSets.name, index: deckSets.index, count: deckSets.sets.length });
+  const before = deckSets.before ?? 0;
+  const title = formatDeckSetTitle({
+    name: deckSets.name, index: deckSets.index + before, count: deckSets.sets.length + before,
+  });
   startCustomDrill({ title, words: deckSets.sets[deckSets.index], returnTo, source, deckSets });
 }
 
@@ -3291,6 +3294,7 @@ function showNextCustomWord() {
   }
   drill.current = null;
   drill.status = 'done';
+  saveDeckSetDone(drill.deckSets);
 }
 
 // Enter or the button: check the typed answer; once checked the button reads "Далі" and moves on.
@@ -3461,7 +3465,8 @@ function renderCustomEnd() {
   nextButton.hidden = !next;
   if (next) {
     nextButton.textContent = formatDeckSetNextButton({
-      nextIndex: next.index, count: next.sets.length, nextSize: next.sets[next.index].length,
+      nextIndex: next.index + (next.before ?? 0), count: next.sets.length + (next.before ?? 0),
+      nextSize: next.sets[next.index].length,
     });
   }
   $('practice-drill-again-button').classList.toggle('primary', !next);
@@ -5252,9 +5257,12 @@ function buildDeckCard(deck) {
   if (deck.description) item.append(el('p', deck.description, 'muted deck-card__description'));
   item.append(el('p', formatDeckWordCount(deck.word_count), 'muted deck-card__count'));
   if (!deck.word_count) item.append(el('p', 'Колода порожня', 'muted deck-card__hint'));
+  const progress = deck.word_count ? readDeckDone(deck.id) : { sets: 0 };
+  if (progress.sets) item.append(el('p', `Пройдено наборів: ${progress.sets} · далі набір ${progress.sets + 1}`, 'muted deck-card__hint'));
   const actions = el('div', '', 'deck-card__actions');
   actions.append(
     deckActionButton('Практикувати', 'practice', deck.id, 'primary'),
+    ...(progress.sets ? [deckActionButton('Спочатку', 'restart', deck.id)] : []),
     deckActionButton('Змінити', 'edit', deck.id),
     deckActionButton('Видалити', 'delete', deck.id),
   );
@@ -5286,11 +5294,47 @@ function handleDeckListClick(event) {
   const deck = decks.list.find(item => item.id === id);
   if (!deck) return;
   if (button.dataset.act === 'practice') practiceDeck(deck);
-  else if (button.dataset.act === 'edit') editDeck(id);
+  else if (button.dataset.act === 'restart') {
+    clearDeckDone(id);
+    renderDeckList();
+  } else if (button.dataset.act === 'edit') editDeck(id);
   else if (button.dataset.act === 'delete') confirmDeleteDeck(deck);
 }
 
 // «Практикувати»: the deck's word ids, the practice words of them, then the custom drill. «Назад» there returns here.
+// Deck progress: the words of the sets finished so far, kept per deck on this device.
+function deckDoneKey(deckId) { return `deckDone:${deckId}`; }
+
+function readDeckDone(deckId) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(deckDoneKey(deckId)) || 'null');
+    // Anything odd in the stored value (a hand edit, an old format) counts as no progress.
+    if (saved && Array.isArray(saved.ids) && saved.ids.every(Number.isInteger)
+      && Number.isInteger(saved.sets) && saved.sets > 0 && saved.sets <= 1000) return saved;
+  } catch { /* storage unavailable or damaged */ }
+  return { ids: [], sets: 0 };
+}
+
+function clearDeckDone(deckId) {
+  try { localStorage.removeItem(deckDoneKey(deckId)); } catch { /* storage unavailable */ }
+}
+
+// A set was finished: remember its words. The last set of the deck clears the progress, the next start is set 1.
+function saveDeckSetDone(deckSets) {
+  if (!deckSets?.deckId || deckSets.markedIndex === deckSets.index) return;
+  deckSets.markedIndex = deckSets.index;
+  const saved = readDeckDone(deckSets.deckId);
+  const ids = new Set(saved.ids);
+  for (const word of deckSets.sets[deckSets.index]) ids.add(word.id);
+  if (deckSets.index + 1 >= deckSets.sets.length) {
+    clearDeckDone(deckSets.deckId);
+    return;
+  }
+  try {
+    localStorage.setItem(deckDoneKey(deckSets.deckId), JSON.stringify({ ids: [...ids], sets: saved.sets + 1 }));
+  } catch { /* storage unavailable: progress lasts this visit only */ }
+}
+
 async function practiceDeck(deck) {
   if (decks.busy || !deck.word_count) return;
   const startTab = ui.tab;
@@ -5313,9 +5357,15 @@ async function practiceDeck(deck) {
     const returnTo = startTab === 'learn' ? 'learn' : 'decks';
     // Sets of ten, hard words first; the catalog difficulty counts the deck drills too, so the order follows them.
     const drillWordById = new Map(words.map(word => [word.id, word]));
-    const sets = planDeckSets(deckWords.filter(word => drillWordById.has(word.id)))
-      .map(set => set.map(word => drillWordById.get(word.id)));
-    startDeckSet({ name: deck.name, sets, index: 0 }, { returnTo, source: 'deck' });
+    const usable = deckWords.filter(word => drillWordById.has(word.id));
+    // Sets finished earlier are skipped, so closing the app does not send the learner back to set 1.
+    const saved = readDeckDone(deck.id);
+    let done = new Set(saved.ids);
+    let before = saved.sets;
+    if (usable.every(word => done.has(word.id))) { clearDeckDone(deck.id); done = new Set(); before = 0; }
+    const remaining = usable.filter(word => !done.has(word.id));
+    const sets = planDeckSets(remaining).map(set => set.map(word => drillWordById.get(word.id)));
+    startDeckSet({ name: deck.name, deckId: deck.id, sets, index: 0, before }, { returnTo, source: 'deck' });
     focusTabHeading();
   } catch (error) {
     notice(error.message || 'Помилка');
@@ -5372,6 +5422,7 @@ function confirmDeleteDeck(deck) {
 async function deleteDeckNow(id) {
   try {
     await api.deleteDeck(id);
+    clearDeckDone(id); // a new deck may reuse this id; it must not inherit the saved progress
   } catch (error) {
     notice(error.message || 'Не вдалося видалити колоду');
     return;
